@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IAQ Lab: bảng đo không khí trong phòng</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">IAQ Lab <span class="sub">bảng đo không khí trong phòng</span></div>
+  <div class="conn">
+    <span id="connState" class="chip off">Chưa kết nối</span>
+    <label class="inline">Baud
+      <select id="baud">
+        <option>115200</option><option>230400</option><option>460800</option><option>921600</option>
+      </select>
+    </label>
+    <button id="btnConnect" class="primary">Kết nối ESP32</button>
+    <button id="btnSim">Thiết bị giả lập</button>
+    <button id="btnDisconnect" hidden>Ngắt kết nối</button>
+  </div>
+</header>
+
+<div id="noSerial" class="banner warn" hidden>
+  Trình duyệt này không hỗ trợ Web Serial. Hãy mở trang bằng Chrome hoặc Edge trên máy tính.
+  Bạn vẫn dùng được "Thiết bị giả lập" và "Mở file CSV".
+</div>
+<div id="readonlyBanner" class="banner info" hidden></div>
+<div id="protoBanner" class="banner warn" hidden>
+  Thiết bị đang gửi CSV kiểu cũ (firmware chưa có giao thức lệnh), nên chỉ xem được dữ liệu.
+  Các mốc sự kiện được ghi theo đồng hồ máy tính.
+</div>
+
+<main class="layout">
+  <aside class="card lab">
+    <div class="tabs" id="labTabs"></div>
+    <h2 id="labTitle"></h2>
+    <p id="labIntro" class="intro"></p>
+    <ol id="labSteps"></ol>
+    <label class="pred-label" for="prediction">Dự đoán của em: <span id="labQuestion"></span></label>
+    <textarea id="prediction" rows="3" placeholder="Viết dự đoán trước khi đo..."></textarea>
+    <div class="row">
+      <button id="btnLabStart" class="primary">Bắt đầu lab</button>
+      <button id="btnLabStop" disabled>Kết thúc lab</button>
+      <span id="labClock" class="clock">--:--</span>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="readouts">
+      <div class="card big">
+        <div class="label">CO₂</div>
+        <div><span id="vCo2" class="value">----</span> <span class="unit">ppm</span></div>
+        <div id="vLevel" class="level" title="Mốc dạy học [Giả định], không phải ngưỡng sức khỏe">&nbsp;</div>
+      </div>
+      <div class="card">
+        <div class="label">Nhiệt độ</div>
+        <div><span id="vTemp" class="value mid">--.-</span> <span class="unit">°C</span></div>
+      </div>
+      <div class="card">
+        <div class="label">Độ ẩm</div>
+        <div><span id="vRh" class="value mid">--.-</span> <span class="unit">%RH</span></div>
+      </div>
+      <div class="card">
+        <div class="label">Cập nhật</div>
+        <div id="vAge" class="age">chưa có</div>
+        <div id="vMode" class="small"></div>
+      </div>
+    </div>
+
+    <div class="readouts">
+      <div class="card big">
+        <div class="label">Bụi mịn PM2.5</div>
+        <div><span id="vPm25" class="value pm">--</span> <span class="unit">µg/m³</span></div>
+        <div id="vPmState" class="small">&nbsp;</div>
+      </div>
+      <div class="card">
+        <div class="label">PM1</div>
+        <div><span id="vPm1" class="value mid">--</span> <span class="unit">µg/m³</span></div>
+      </div>
+      <div class="card">
+        <div class="label">PM10</div>
+        <div><span id="vPm10" class="value mid">--</span> <span class="unit">µg/m³</span></div>
+      </div>
+      <div class="card">
+        <div class="label">Cảm biến bụi</div>
+        <div id="vPmAge" class="age">chưa có</div>
+        <div class="small">trung bình mỗi 5 s</div>
+      </div>
+    </div>
+
+    <div class="card marks">
+      <span class="label">Đánh dấu sự kiện:</span>
+      <span id="markButtons"></span>
+    </div>
+
+    <div id="stdChartsCo2" class="card charts">
+      <div class="chart-tools">
+        <label class="inline">Khung thời gian
+          <select id="window">
+            <option value="300">5 phút</option>
+            <option value="900">15 phút</option>
+            <option value="3600">60 phút</option>
+            <option value="0">Tất cả</option>
+          </select>
+        </label>
+        <label class="inline"><input type="checkbox" id="showTemp"> Nhiệt độ</label>
+        <label class="inline"><input type="checkbox" id="showRh"> Độ ẩm</label>
+        <span class="legend">
+          <i class="sw good"></i>thấp <i class="sw mid"></i>trung bình <i class="sw high"></i>cao
+          <i class="sw over"></i>ngoài dải chính xác <i class="sw fit"></i>đường xu hướng
+        </span>
+      </div>
+      <canvas id="chartCo2" class="chart-co2"></canvas>
+      <canvas id="chartEnv" class="chart-env"></canvas>
+    </div>
+
+    <div id="stdChartsPm" class="card charts">
+      <div class="chart-tools">
+        <span class="label">Bụi (PMS7003)</span>
+        <label class="inline"><input type="checkbox" id="showPm1"> PM1</label>
+        <label class="inline"><input type="checkbox" id="showPm10"> PM10</label>
+        <span class="legend">
+          <i class="sw pm25"></i>PM2.5 <i class="sw pm10"></i>PM10 <i class="sw pm1"></i>PM1
+          <i class="sw over"></i>ngoài dải hiệu dụng <i class="sw fit"></i>mức nền / một nửa
+        </span>
+      </div>
+      <canvas id="chartPm" class="chart-pm"></canvas>
+      <details class="advanced">
+        <summary>Nâng cao: số hạt đếm được trong 0,1 lít không khí (lần đo gần nhất)</summary>
+        <table id="countTable" class="status"></table>
+        <p class="small">Mỗi cột là số hạt lớn hơn cỡ đã ghi, nên cột sau luôn nhỏ hơn hoặc bằng cột trước.
+          Hiệu suất đếm của cảm biến là 50 % ở 0,3 µm và 98 % từ 0,5 µm trở lên (datasheet PMS7003 V2.5, Technical Index).</p>
+      </details>
+    </div>
+
+    <div id="nightView" class="night-view" hidden>
+      <div class="card night-bar">
+        <div class="chart-tools">
+          <label class="inline">Đại lượng
+            <select id="nightMetric">
+              <option value="co2">CO₂ (ppm)</option>
+              <option value="pm25">PM2.5 (µg/m³)</option>
+              <option value="pm10">PM10 (µg/m³)</option>
+              <option value="temp">Nhiệt độ (°C)</option>
+              <option value="rh">Độ ẩm (%RH)</option>
+            </select>
+          </label>
+          <label class="inline"><input type="checkbox" id="nightSharedY" checked> Dùng chung thang trục Y</label>
+          <span id="nightProgress" class="small"></span>
+          <span id="nightWakeState" class="small"></span>
+          <span id="nightBackupState" class="small"></span>
+          <button id="btnRestoreBackup" hidden>Khôi phục bản sao lưu</button>
+        </div>
+      </div>
+
+      <div class="card charts">
+        <div class="chart-tools">
+          <span class="label">Đồ thị tổng hợp 8 quãng (0–60 phút)</span>
+          <div id="nightLegend" class="night-legend"></div>
+        </div>
+        <canvas id="chartNightAll" class="chart-night-all"></canvas>
+      </div>
+
+      <div id="nightGrid" class="night-grid"></div>
+    </div>
+
+    <div class="card results">
+      <h3>Kết quả phân tích</h3>
+      <div id="results"></div>
+      <ul id="warnings" class="warnings"></ul>
+    </div>
+  </section>
+</main>
+
+<section class="panels">
+  <details class="card" open>
+    <summary>Dữ liệu</summary>
+    <div class="row">
+      <button id="btnExport">Xuất CSV</button>
+      <label class="button">Mở file CSV<input type="file" id="fileCsv" accept=".csv,text/csv" hidden></label>
+      <button id="btnClear">Xóa dữ liệu đang hiển thị</button>
+      <span id="dataInfo" class="small"></span>
+    </div>
+  </details>
+
+  <details class="card">
+    <summary>Thiết bị</summary>
+    <div class="row">
+      <span class="label">Chế độ đo:</span>
+      <button id="btnModeFast" data-proto>Nhanh (5 s)</button>
+      <button id="btnModeLp" data-proto>Tiết kiệm (~30 s)</button>
+      <button id="btnStatus" data-proto>Đọc trạng thái</button>
+      <button id="btnResetSensors" data-proto>Reset cảm biến</button>
+    </div>
+    <div class="row">
+      <span class="label">Hiệu chuẩn FRC:</span>
+      <input type="number" id="frcPpm" value="420" min="400" max="2000" step="1"> ppm
+      <button id="btnFrc" data-proto>Hiệu chuẩn</button>
+      <span class="small">Chỉ làm khi thiết bị đã ở ngoài trời, nơi thoáng, đo liên tục ít nhất 3 phút.</span>
+    </div>
+    <table id="statusTable" class="status"></table>
+    <details>
+      <summary>Nhật ký serial (gỡ lỗi)</summary>
+      <pre id="rawLog"></pre>
+    </details>
+  </details>
+
+  <details class="card">
+    <summary>Cài đặt</summary>
+    <div class="grid-settings">
+      <label>Mức "thấp" đến hết (ppm) <input type="number" id="setGood" min="400" max="5000" step="50"></label>
+      <label>Mức "trung bình" đến hết (ppm) <input type="number" id="setMid" min="400" max="5000" step="50"></label>
+      <label>CO₂ ngoài trời dùng cho Lab 1 (ppm) <input type="number" id="setBaseline" min="350" max="600" step="5"></label>
+      <label>Tốc độ giả lập
+        <select id="setSimSpeed">
+          <option value="1">x1 (thời gian thật)</option>
+          <option value="10">x10</option>
+          <option value="60">x60</option>
+          <option value="600">x600 (8h trong ~48 s)</option>
+        </select>
+      </label>
+    </div>
+    <p class="small">Các mốc màu và mức CO₂ ngoài trời là giá trị dạy học [Giả định], hãy thay bằng số liệu có nguồn trước khi dùng trong phiếu học tập.
+      Dải đo chính xác của SCD41 là 400–5000 ppm, sai số ±(40 ppm + 5 % giá trị đọc) (datasheet SCD41 v1.1, Table 1).
+      PMS7003: dải hiệu dụng PM2.5 0–500 µg/m³, độ nhất quán ±10 µg/m³ khi 0–100 µg/m³ và ±10 % khi 100–500 µg/m³ (datasheet PMS7003 V2.5, Technical Index).
+      Trang hiển thị giá trị "điều kiện khí quyển" (Data4–6), không gắn nhãn mức sức khỏe.</p>
+  </details>
+</section>
+
+<footer>Đây là công cụ học tập để quan sát và so sánh, không phải thiết bị chẩn đoán y tế.</footer>
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/protocol.js"></script>
+<script src="js/serial.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/labs.js"></script>
+<script src="js/csv.js"></script>
+<script src="js/backup.js"></script>
+<script src="js/night_view.js"></script>
+<script src="js/link.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
